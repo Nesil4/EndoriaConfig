@@ -35,6 +35,9 @@ public class ReforgeOrbClientHandler {
     private static String selectedOrbName = "";
     private static String selectionMessage = "";
     private static boolean selectingCurrency = false;
+    private static boolean selectingGreaterResetSkill = false;
+    private static int selectedTargetInventoryIndex = -1;
+    private static String selectedTargetName = "";
 
     // ==================================
     // FEEDBACK
@@ -64,6 +67,29 @@ public class ReforgeOrbClientHandler {
                 System.currentTimeMillis() + FEEDBACK_DURATION_MS;
     }
 
+    public static boolean isSelectingGreaterResetSkill() {
+        return selectingCurrency && selectingGreaterResetSkill;
+    }
+
+    public static ItemStack getSelectedResetTargetStack() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null
+                || !isValidInventoryIndex(selectedTargetInventoryIndex)) {
+            return ItemStack.EMPTY;
+        }
+
+        return minecraft.player.getInventory().getItem(
+                selectedTargetInventoryIndex
+        );
+    }
+
+    public static boolean isSelectedResetTarget(ItemStack stack) {
+        ItemStack target = getSelectedResetTargetStack();
+        return !target.isEmpty()
+                && !stack.isEmpty()
+                && ItemStack.isSameItemSameTags(target, stack);
+    }
+
     // ==================================
     // MOUSE CLICK
     // ==================================
@@ -78,7 +104,6 @@ public class ReforgeOrbClientHandler {
         }
 
         Minecraft minecraft = Minecraft.getInstance();
-
         if (minecraft.player == null) {
             return;
         }
@@ -86,30 +111,23 @@ public class ReforgeOrbClientHandler {
         Slot hovered = screen.getSlotUnderMouse();
         int button = event.getButton();
 
-        // ==================================
-        // RIGHT CLICK - SELECT ORB
-        // ==================================
-
+        // Right-clicking an orb selects it. Right-clicking the selected orb again cancels.
         if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
-
             if (hovered == null
                     || !isPlayerInventorySlot(hovered, minecraft)) {
                 return;
             }
 
             ItemStack stack = hovered.getItem();
-
             if (!isCurrency(stack)) {
                 return;
             }
 
             int inventoryIndex = hovered.getSlotIndex();
-
             if (!isValidInventoryIndex(inventoryIndex)) {
                 return;
             }
 
-            // Ponowne PPM anuluje wybór.
             if (selectedSourceInventoryIndex == inventoryIndex) {
                 clearSelection();
                 event.setCanceled(true);
@@ -120,66 +138,89 @@ public class ReforgeOrbClientHandler {
             selectedOrbName = stack.getHoverName().getString();
             selectionMessage = "";
             selectingCurrency = true;
+            selectingGreaterResetSkill = false;
+            selectedTargetInventoryIndex = -1;
+            selectedTargetName = "";
 
             event.setCanceled(true);
             return;
         }
 
-        // ==================================
-        // LEFT CLICK - APPLY ORB
-        // ==================================
-
-        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            return;
-        }
-
-        if (!selectingCurrency
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT
+                || !selectingCurrency
                 || selectedSourceInventoryIndex < 0) {
             return;
         }
 
-        if (hovered == null) {
-            selectionMessage =
-                    "Choose a reforgeable item from your inventory.";
+        // Greater Reset mode: select a skill by clicking its line in the ALT details panel.
+        if (selectingGreaterResetSkill) {
+            ItemStack target = getSelectedResetTargetStack();
+            int skillIndex = ReforgeSkillDetailsTooltip.getSkillIndexAtMouse(
+                    event.getMouseX(),
+                    event.getMouseY(),
+                    target
+            );
+
+            if (skillIndex < 0) {
+                selectionMessage = "Hold ALT and click a skill name in the item details panel.";
+                event.setCanceled(true);
+                return;
+            }
+
+            ReforgeNetwork.CHANNEL.sendToServer(
+                    new ReforgeNetwork.ApplyCurrencyPacket(
+                            selectedSourceInventoryIndex,
+                            selectedTargetInventoryIndex,
+                            skillIndex
+                    )
+            );
 
             event.setCanceled(true);
+            clearSelection();
             return;
         }
 
-        if (!isPlayerInventorySlot(hovered, minecraft)) {
-            selectionMessage =
-                    "Choose a reforgeable item from your inventory.";
-
+        // The first left-click chooses the item that receives the orb.
+        if (hovered == null
+                || !isPlayerInventorySlot(hovered, minecraft)) {
+            selectionMessage = "Choose a reforgeable item from your inventory.";
             event.setCanceled(true);
             return;
         }
 
         ItemStack target = hovered.getItem();
-
         if (target.isEmpty() || !ReforgeTags.isReforgeable(target)) {
-            selectionMessage =
-                    "This item cannot receive Currency.";
-
+            selectionMessage = "This item cannot receive Reforge Currency.";
             event.setCanceled(true);
             return;
         }
 
-        // Rzeczywisty indeks przedmiotu w PlayerInventory.
         int targetInventoryIndex = hovered.getSlotIndex();
-
         if (!isValidInventoryIndex(targetInventoryIndex)
                 || targetInventoryIndex == selectedSourceInventoryIndex) {
-
-            selectionMessage =
-                    "Choose a different inventory slot.";
-
+            selectionMessage = "Choose a different inventory slot.";
             event.setCanceled(true);
             return;
         }
 
-        // ==================================
-        // SEND SERVER REQUEST
-        // ==================================
+        ItemStack selectedOrb = minecraft.player.getInventory().getItem(
+                selectedSourceInventoryIndex
+        );
+
+        if (selectedOrb.is(ReforgeTags.GREATER_REFORGE_RESET_ORB)) {
+            if (ReforgeData.getSelectedSkills(target).isEmpty()) {
+                selectionMessage = "This item has no selected Reforge skills.";
+                event.setCanceled(true);
+                return;
+            }
+
+            selectedTargetInventoryIndex = targetInventoryIndex;
+            selectedTargetName = target.getHoverName().getString();
+            selectingGreaterResetSkill = true;
+            selectionMessage = "Hold ALT, then click the skill you want to remove.";
+            event.setCanceled(true);
+            return;
+        }
 
         ReforgeNetwork.CHANNEL.sendToServer(
                 new ReforgeNetwork.ApplyCurrencyPacket(
@@ -232,6 +273,8 @@ public class ReforgeOrbClientHandler {
                 && (
                 stack.is(ReforgeTags.REFORGE_GUARANTEE_ORB)
                         || stack.is(ReforgeTags.GREATER_UPGRADE_ORB)
+                        || stack.is(ReforgeTags.REFORGE_RESET_ORB)
+                        || stack.is(ReforgeTags.GREATER_REFORGE_RESET_ORB)
         );
     }
 
@@ -285,8 +328,15 @@ public class ReforgeOrbClientHandler {
         Font font = minecraft.font;
         int screenWidth = graphics.guiWidth();
 
-        String title = "CURRENCY SELECTED";
-        String instruction = "LEFT-CLICK A REFORGEABLE ITEM";
+        String title = selectingGreaterResetSkill
+                ? "GREATER RESET - SELECT A SKILL"
+                : "CURRENCY SELECTED";
+        String instruction = selectingGreaterResetSkill
+                ? "HOLD ALT AND CLICK A SKILL IN THE DETAILS PANEL"
+                : "LEFT-CLICK A REFORGEABLE ITEM";
+        String displayedName = selectingGreaterResetSkill
+                ? selectedOrbName + " -> " + selectedTargetName
+                : selectedOrbName;
 
         String cancel = selectionMessage.isEmpty()
                 ? "Right-click the orb again or press ESC to cancel."
@@ -299,7 +349,7 @@ public class ReforgeOrbClientHandler {
                 font.split(Component.literal(title), textWidth);
 
         List<FormattedCharSequence> nameLines =
-                font.split(Component.literal(selectedOrbName), textWidth);
+                font.split(Component.literal(displayedName), textWidth);
 
         List<FormattedCharSequence> instructionLines =
                 font.split(Component.literal(instruction), textWidth);
@@ -541,6 +591,10 @@ public class ReforgeOrbClientHandler {
         selectedOrbName = "";
         selectionMessage = "";
         selectingCurrency = false;
+        selectingGreaterResetSkill = false;
+        selectedTargetInventoryIndex = -1;
+        selectedTargetName = "";
+        ReforgeSkillDetailsTooltip.clearResetSkillSelectionData();
     }
 
     // ==================================

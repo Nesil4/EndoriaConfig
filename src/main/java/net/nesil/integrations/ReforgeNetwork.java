@@ -26,7 +26,7 @@ import java.util.function.Supplier;
 
 public class ReforgeNetwork {
 
-    private static final String PROTOCOL = "3";
+    private static final String PROTOCOL = "4";
 
     public static final SimpleChannel CHANNEL =
             NetworkRegistry.newSimpleChannel(
@@ -344,13 +344,23 @@ public class ReforgeNetwork {
 
         public final int sourceInventoryIndex;
         public final int targetInventoryIndex;
+        public final int selectedSkillIndex;
 
         public ApplyCurrencyPacket(
                 int sourceInventoryIndex,
                 int targetInventoryIndex
         ) {
+            this(sourceInventoryIndex, targetInventoryIndex, -1);
+        }
+
+        public ApplyCurrencyPacket(
+                int sourceInventoryIndex,
+                int targetInventoryIndex,
+                int selectedSkillIndex
+        ) {
             this.sourceInventoryIndex = sourceInventoryIndex;
             this.targetInventoryIndex = targetInventoryIndex;
+            this.selectedSkillIndex = selectedSkillIndex;
         }
 
         public static void encode(
@@ -359,10 +369,12 @@ public class ReforgeNetwork {
         ) {
             buf.writeVarInt(msg.sourceInventoryIndex);
             buf.writeVarInt(msg.targetInventoryIndex);
+            buf.writeVarInt(msg.selectedSkillIndex);
         }
 
         public static ApplyCurrencyPacket decode(FriendlyByteBuf buf) {
             return new ApplyCurrencyPacket(
+                    buf.readVarInt(),
                     buf.readVarInt(),
                     buf.readVarInt()
             );
@@ -430,6 +442,31 @@ public class ReforgeNetwork {
                             msg.sourceInventoryIndex,
                             msg.targetInventoryIndex
                     );
+                } else if (orb.is(ReforgeTags.REFORGE_RESET_ORB)) {
+                    applyResetOrb(
+                            player,
+                            msg.sourceInventoryIndex,
+                            msg.targetInventoryIndex,
+                            -1,
+                            false
+                    );
+                } else if (orb.is(ReforgeTags.GREATER_REFORGE_RESET_ORB)) {
+                    if (msg.selectedSkillIndex < 0) {
+                        sendCurrencyFeedback(
+                                player,
+                                "SELECT A SKILL",
+                                "Hold ALT and click the skill you want to replace.",
+                                0xFFFFAA33
+                        );
+                    } else {
+                        applyResetOrb(
+                                player,
+                                msg.sourceInventoryIndex,
+                                msg.targetInventoryIndex,
+                                msg.selectedSkillIndex,
+                                true
+                        );
+                    }
                 } else {
                     sendCurrencyFeedback(
                             player,
@@ -678,6 +715,179 @@ public class ReforgeNetwork {
                 int index,
                 ReforgeSkillRegistry.SkillVariant greaterSkill
         ) {
+        }
+
+        // ==================================
+        // RESET ORBS
+        // ==================================
+
+        private static void applyResetOrb(
+                ServerPlayer player,
+                int sourceIndex,
+                int targetIndex,
+                int selectedSkillIndex,
+                boolean chooseSpecificSkill
+        ) {
+            ItemStack target =
+                    player.getInventory().getItem(targetIndex);
+
+            ItemCategory category = ReforgeTags.getCategory(target);
+            if (category == null) {
+                return;
+            }
+
+            List<ReforgeData.SelectedSkill> selectedSkills =
+                    ReforgeData.getSelectedSkills(target);
+
+            if (selectedSkills.isEmpty()) {
+                sendCurrencyFeedback(
+                        player,
+                        "NO SELECTED SKILLS",
+                        "This item does not have any selected Reforge skills.",
+                        0xFFFF5555
+                );
+                return;
+            }
+
+            ReforgeData.SelectedSkill skillToRemove = null;
+
+            if (chooseSpecificSkill) {
+                for (ReforgeData.SelectedSkill skill : selectedSkills) {
+                    if (skill.storageIndex() == selectedSkillIndex) {
+                        skillToRemove = skill;
+                        break;
+                    }
+                }
+
+                if (skillToRemove == null) {
+                    sendCurrencyFeedback(
+                            player,
+                            "SKILL NOT FOUND",
+                            "The selected skill is no longer on this item. Try again.",
+                            0xFFFF5555
+                    );
+                    return;
+                }
+            } else {
+                skillToRemove = selectedSkills.get(
+                        player.getRandom().nextInt(selectedSkills.size())
+                );
+            }
+
+            ReforgeType pool = skillToRemove.pool();
+            int milestone = skillToRemove.milestone();
+
+            if (pool == null || ReforgeTags.getSkillPool(milestone) != pool) {
+                sendCurrencyFeedback(
+                        player,
+                        "SKILL CANNOT BE RESET",
+                        "This skill has an invalid Reforge milestone or skill pool.",
+                        0xFFFF5555
+                );
+                return;
+            }
+
+            int offerCount = ReforgeConfig.getOffersCount(category);
+            List<String> availableSkills =
+                    ReforgeSkillRegistry.getAvailableSkillIds(category, pool);
+
+            if (availableSkills.size() < offerCount) {
+                sendCurrencyFeedback(
+                        player,
+                        "NOT ENOUGH REPLACEMENT SKILLS",
+                        "The configured " + pool.name().toLowerCase()
+                                + " skill pool does not contain enough options.",
+                        0xFFFF5555
+                );
+                return;
+            }
+
+            String orbConfigId = chooseSpecificSkill
+                    ? "greater_reforge_reset"
+                    : "reforge_reset";
+            int cost = ReforgeConfig.getOrbPotentialCost(orbConfigId);
+
+            ItemStack modified = target.copy();
+            ReforgeData.ensurePotentialInitialized(modified);
+
+            if (!ReforgeData.spendPotentialPoints(modified, cost)) {
+                sendPotentialError(player, modified, cost);
+                return;
+            }
+
+            if (!ReforgeData.removeSelectedSkill(
+                    modified,
+                    skillToRemove.storageIndex()
+            )) {
+                sendCurrencyFeedback(
+                        player,
+                        "RESET FAILED",
+                        "The selected skill could not be removed.",
+                        0xFFFF5555
+                );
+                return;
+            }
+
+            List<ReforgeSkillRegistry.SkillOffer> offers =
+                    ReforgeSkillRegistry.rollOffers(
+                            player.getRandom().nextLong()
+                                    ^ skillToRemove.id().hashCode()
+                                    ^ target.hashCode(),
+                            offerCount,
+                            category,
+                            pool
+                    );
+
+            if (offers.size() != offerCount) {
+                sendCurrencyFeedback(
+                        player,
+                        "RESET FAILED",
+                        "Replacement skills could not be generated. No items were consumed.",
+                        0xFFFF5555
+                );
+                return;
+            }
+
+            List<String> offerTokens = new ArrayList<>();
+            for (ReforgeSkillRegistry.SkillOffer offer : offers) {
+                offerTokens.add(offer.toToken());
+            }
+
+            ReforgeData.createPendingChoice(
+                    modified,
+                    milestone,
+                    offerTokens
+            );
+
+            player.getInventory().setItem(targetIndex, modified);
+            consumeOrb(player, sourceIndex);
+            player.getInventory().setChanged();
+            player.containerMenu.broadcastChanges();
+
+            playOrbSound(player, "orb_success");
+
+            int potential = ReforgeData.getPotentialPoints(modified);
+            int capacity = ReforgeData.getPotentialCapacity(modified);
+            String resetType = chooseSpecificSkill
+                    ? "GREATER RESET APPLIED"
+                    : "RESET APPLIED";
+
+            sendCurrencyFeedback(
+                    player,
+                    resetType,
+                    skillToRemove.name() + " removed. Choose a replacement skill.\n"
+                            + cost + " Potential spent\n"
+                            + "Potential left: " + potential + " / " + capacity,
+                    0xFF55DD77
+            );
+
+            openChoice(
+                    player,
+                    targetIndex,
+                    milestone,
+                    category,
+                    offerTokens
+            );
         }
 
         // ==================================

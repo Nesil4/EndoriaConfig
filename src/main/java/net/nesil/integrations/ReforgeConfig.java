@@ -31,10 +31,16 @@ public class ReforgeConfig {
 
     public static synchronized void load() {
         try {
-            Path path = FMLPaths.CONFIGDIR.get()
-                    .resolve("endoria-weapon-reforge.toml");
+            Path configDir = FMLPaths.CONFIGDIR.get();
+            Path path = configDir.resolve("endoriacore-common.toml");
+            Path oldPath = configDir.resolve("endoria-weapon-reforge.toml");
 
-            Files.createDirectories(path.getParent());
+            Files.createDirectories(configDir);
+
+            // Preserve the existing user configuration when switching filenames.
+            if (!Files.exists(path) && Files.exists(oldPath)) {
+                Files.copy(oldPath, path);
+            }
 
             if (CONFIG == null) {
                 CONFIG = CommentedFileConfig.builder(path)
@@ -51,6 +57,12 @@ public class ReforgeConfig {
 
             setDefault(ROOT + ".max_reforge_level", 0);
             setDefault(ROOT + ".skill_choice_interval", 5);
+
+            // Reforge XP cost
+            setDefault(ROOT + ".reforge_xp_cost", 2.0);
+            setDefault(ROOT + ".reforge_xp_cost_fixed", false);
+            setDefault(ROOT + ".reforge_xp_increase_interval", 3);
+            setDefault(ROOT + ".reforge_xp_increase_amount", 2.0);
 
             setDefault(ROOT + ".weapon_offers_count", 3);
             setDefault(ROOT + ".armor_offers_count", 2);
@@ -108,6 +120,14 @@ public class ReforgeConfig {
             );
             setDefault(
                     ROOT + ".global_orbs.greater_upgrade.potential_cost",
+                    5
+            );
+            setDefault(
+                    ROOT + ".global_orbs.reforge_reset.potential_cost",
+                    5
+            );
+            setDefault(
+                    ROOT + ".global_orbs.greater_reforge_reset.potential_cost",
                     5
             );
             setDefault(
@@ -593,11 +613,118 @@ public class ReforgeConfig {
             }
         }
 
+        output = addTomlDescriptions(output);
+
         Files.write(
                 path,
                 output,
                 StandardCharsets.UTF_8
         );
+    }
+
+    private static List<String> addTomlDescriptions(List<String> lines) {
+        List<String> output = new ArrayList<>();
+        String section = "";
+
+        for (String line : lines) {
+            String trimmed = line.trim();
+
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                section = trimmed.substring(1, trimmed.length() - 1);
+                output.add(line);
+                continue;
+            }
+
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || !trimmed.contains("=")) {
+                output.add(line);
+                continue;
+            }
+
+            int equalsIndex = trimmed.indexOf('=');
+            String key = trimmed.substring(0, equalsIndex).trim();
+            String description = getTomlDescription(section + "." + key);
+
+            if (description != null) {
+                String generatedComment = "# " + description;
+
+                // Remove previous copies of this generated description before
+                // inserting one fresh copy. The TOML rewrite runs on every
+                // startup, so leaving old generated comments would duplicate
+                // them again each time the game launches.
+                for (int i = output.size() - 1; i >= 0; i--) {
+                    String previous = output.get(i).trim();
+                    if (previous.isEmpty() || previous.startsWith("#")) {
+                        if (previous.equals(generatedComment)) {
+                            output.remove(i);
+                        }
+                    } else {
+                        break;
+                    }
+                }
+
+                output.add("    " + generatedComment);
+            }
+
+            output.add(line);
+        }
+
+        return output;
+    }
+
+    private static String getTomlDescription(String path) {
+        return switch (path) {
+            case "reforge.max_reforge_level" ->
+                    "Maximum Reforge level an item can reach. Set to 0 for no level limit.";
+            case "reforge.skill_choice_interval" ->
+                    "Number of successful Reforge levels between new skill-choice opportunities.";
+            case "reforge.reforge_xp_cost" ->
+                    "Base XP level cost for a Reforge attempt. Fractional values are rounded up.";
+            case "reforge.reforge_xp_cost_fixed" ->
+                    "If true, the XP cost stays fixed. If false, it increases after each configured interval.";
+            case "reforge.reforge_xp_increase_interval" ->
+                    "Number of Reforge levels between XP cost increases. For example, 3 increases the cost after every 3 Reforges.";
+            case "reforge.reforge_xp_increase_amount" ->
+                    "Amount added to the XP level cost after each interval. Fractional values are rounded up in the final cost.";
+            case "reforge.weapon_offers_count" ->
+                    "Number of skill options shown when reforging a weapon.";
+            case "reforge.armor_offers_count" ->
+                    "Number of skill options shown when reforging armor.";
+            case "reforge.curios_offers_count" ->
+                    "Number of skill options shown when reforging a Curios item.";
+            case "reforge.rarity_chances.common" ->
+                    "Chance of receiving a Common skill, in percent.";
+            case "reforge.rarity_chances.rare" ->
+                    "Chance of receiving a Rare skill, in percent.";
+            case "reforge.rarity_chances.epic" ->
+                    "Chance of receiving an Epic skill, in percent.";
+            case "reforge.rarity_chances.legendary" ->
+                    "Chance of receiving a Legendary skill, in percent.";
+            case "reforge.success_chance.normal" ->
+                    "Success chance when using a Normal Reforge Material, in percent.";
+            case "reforge.success_chance.greater" ->
+                    "Success chance when using a Greater Reforge Material, in percent.";
+            case "reforge.success_chance.extreme" ->
+                    "Success chance when using an Extreme Reforge Material, in percent.";
+            case "reforge.potential.points_per_success" ->
+                    "Number of Potential points restored after a successful Reforge.";
+            case "reforge.messages.show_potential_left" ->
+                    "Whether messages display the remaining Potential points.";
+            case "reforge.global_orbs.reforge_guarantee.potential_cost" ->
+                    "Potential points consumed when using a Reforge Guarantee Orb.";
+            case "reforge.global_orbs.greater_upgrade.potential_cost" ->
+                    "Potential points consumed when using a Greater Upgrade Orb.";
+            case "reforge.global_orbs.reforge_reset.potential_cost" ->
+                    "Potential points consumed when using a Reforge Reset Orb.";
+            case "reforge.global_orbs.greater_reforge_reset.potential_cost" ->
+                    "Potential points consumed when using a Greater Reforge Reset Orb.";
+            case "reforge.global_orbs.greater_upgrade.minimum_reforge_level" ->
+                    "Minimum Reforge level required to use a Greater Upgrade Orb.";
+            case "reforge.global_orbs.greater_upgrade.success_chance" ->
+                    "Chance that a Greater Upgrade Orb successfully upgrades a skill, in percent.";
+            case "mob_level_display.enabled" ->
+                    "Enables or disables the mob level display.";
+            default -> null;
+        };
     }
 
     private static boolean isRootReforgeBlock(List<String> block) {
@@ -609,58 +736,95 @@ public class ReforgeConfig {
     }
 
     private static List<String> reorderRootProperties(List<String> block) {
-        Map<String, String> properties = new LinkedHashMap<>();
-
+        Map<String, List<String>> properties = new LinkedHashMap<>();
         List<String> remaining = new ArrayList<>();
+        List<String> pendingComments = new ArrayList<>();
         List<String> ordered = new ArrayList<>();
 
         for (int i = 1; i < block.size(); i++) {
             String line = block.get(i);
             String trimmed = line.trim();
 
-            if (trimmed.startsWith("max_reforge_level")
-                    || trimmed.startsWith("skill_choice_interval")
-                    || trimmed.startsWith("weapon_offers_count")
-                    || trimmed.startsWith("armor_offers_count")
-                    || trimmed.startsWith("curios_offers_count")
-                    || trimmed.startsWith("offers_count")) {
+            // These comments are generated by addTomlDescriptions(). Older
+            // versions moved them away from their properties and copied them
+            // again on every launch. Drop all copies and regenerate one below.
+            if (isGeneratedRootDescription(trimmed)) {
+                continue;
+            }
 
-                int equalsIndex = trimmed.indexOf('=');
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                pendingComments.add(line);
+                continue;
+            }
 
-                if (equalsIndex > 0) {
-                    String key = trimmed.substring(0, equalsIndex).trim();
+            int equalsIndex = trimmed.indexOf('=');
+            String key = equalsIndex > 0
+                    ? trimmed.substring(0, equalsIndex).trim()
+                    : "";
 
-                    if (!key.equals("offers_count")) {
-                        properties.put(key, line);
-                    }
-                }
+            if (isOrderedRootProperty(key)) {
+                List<String> propertyBlock = new ArrayList<>(pendingComments);
+                propertyBlock.add(line);
+                properties.put(key, propertyBlock);
+                pendingComments.clear();
             } else {
+                remaining.addAll(pendingComments);
+                pendingComments.clear();
                 remaining.add(line);
             }
         }
 
-        ordered.add("[reforge]");
+        remaining.addAll(pendingComments);
 
+        ordered.add("[reforge]");
         addPropertyIfPresent(ordered, properties, "max_reforge_level");
         addPropertyIfPresent(ordered, properties, "skill_choice_interval");
         addPropertyIfPresent(ordered, properties, "weapon_offers_count");
         addPropertyIfPresent(ordered, properties, "armor_offers_count");
         addPropertyIfPresent(ordered, properties, "curios_offers_count");
-
         ordered.addAll(remaining);
 
         return ordered;
     }
 
+    private static boolean isOrderedRootProperty(String key) {
+        return key.equals("max_reforge_level")
+                || key.equals("skill_choice_interval")
+                || key.equals("weapon_offers_count")
+                || key.equals("armor_offers_count")
+                || key.equals("curios_offers_count");
+    }
+
+    private static boolean isGeneratedRootDescription(String line) {
+        String[] keys = {
+                "max_reforge_level",
+                "skill_choice_interval",
+                "weapon_offers_count",
+                "armor_offers_count",
+                "curios_offers_count",
+                "reforge_xp_cost",
+                "reforge_xp_cost_fixed",
+                "reforge_xp_increase_interval",
+                "reforge_xp_increase_amount"
+        };
+
+        for (String key : keys) {
+            String description = getTomlDescription("reforge." + key);
+            if (description != null && line.equals("# " + description)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static void addPropertyIfPresent(
             List<String> output,
-            Map<String, String> properties,
+            Map<String, List<String>> properties,
             String key
     ) {
-        String line = properties.get(key);
-
-        if (line != null) {
-            output.add(line);
+        List<String> propertyBlock = properties.get(key);
+        if (propertyBlock != null) {
+            output.addAll(propertyBlock);
         }
     }
 
@@ -920,6 +1084,28 @@ public class ReforgeConfig {
                 getInt(ROOT + ".skill_choice_interval", 5));
     }
 
+    /**
+     * Returns the XP level cost for the next Reforge attempt.
+     * The interval is based on the item's current Reforge level.
+     */
+    public static int getReforgeXpCost(int currentReforgeLevel) {
+        double baseCost = Math.max(0.0,
+                getDouble(ROOT + ".reforge_xp_cost", 2.0));
+
+        if (getBoolean(ROOT + ".reforge_xp_cost_fixed", false)) {
+            return (int) Math.ceil(baseCost);
+        }
+
+        int interval = Math.max(1,
+                getInt(ROOT + ".reforge_xp_increase_interval", 3));
+        double increaseAmount = Math.max(0.0,
+                getDouble(ROOT + ".reforge_xp_increase_amount", 2.0));
+
+        int increases = Math.max(0, currentReforgeLevel) / interval;
+        double totalCost = baseCost + increases * increaseAmount;
+        return (int) Math.ceil(totalCost);
+    }
+
     // ==========================================
     // SUCCESS CHANCE
     // ==========================================
@@ -1053,6 +1239,15 @@ public class ReforgeConfig {
         }
 
         return fallback;
+    }
+
+    private static double getDouble(String path, double fallback) {
+        if (CONFIG == null) {
+            return fallback;
+        }
+
+        Object value = CONFIG.get(path);
+        return value instanceof Number number ? number.doubleValue() : fallback;
     }
 
     private static boolean getBoolean(String path, boolean fallback) {

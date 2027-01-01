@@ -54,7 +54,8 @@ public class ReforgeData {
             int milestone,
             ReforgeType pool,
             String description,
-            List<Bonus> bonuses
+            List<Bonus> bonuses,
+            int storageIndex
     ) {
 
         public SelectedSkill {
@@ -745,7 +746,8 @@ public class ReforgeData {
                             milestone,
                             pool,
                             description,
-                            bonuses
+                            bonuses,
+                            i
                     )
             );
         }

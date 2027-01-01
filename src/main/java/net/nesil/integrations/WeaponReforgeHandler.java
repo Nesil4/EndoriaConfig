@@ -1,4 +1,3 @@
-
 package net.nesil.integrations;
 
 import com.mojang.logging.LogUtils;
@@ -280,9 +279,8 @@ public class WeaponReforgeHandler {
             );
         }
 
-        int cost = currentLevel >= 37
-                ? 39
-                : currentLevel + 2;
+        // XP cost based on the number of previous Reforge attempts.
+        int cost = ReforgeConfig.getReforgeXpCost(nextAttempt - 1);
 
         event.setOutput(output);
         event.setCost(cost);

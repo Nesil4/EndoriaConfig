@@ -54,16 +54,33 @@ public class ReforgeSkillDetailsTooltip {
 
     private enum RowType {
         TEXT,
+        SKILL_NAME,
         SPACER,
         POTENTIAL_BAR
     }
 
     private record PanelRow(
             FormattedCharSequence text,
-            RowType type
+            RowType type,
+            int skillIndex
+    ) {
+        private PanelRow(FormattedCharSequence text, RowType type) {
+            this(text, type, -1);
+        }
+    }
+
+    private record SkillHitbox(
+            int skillIndex,
+            int left,
+            int top,
+            int right,
+            int bottom
     ) {}
 
     private static PendingTooltip pendingTooltip;
+    private static PendingTooltip selectedTargetTooltip;
+    private static ItemStack hitboxStack = ItemStack.EMPTY;
+    private static List<SkillHitbox> resetSkillHitboxes = new ArrayList<>();
 
     // ==================================
     // CAPTURE MAIN TOOLTIP
@@ -73,29 +90,26 @@ public class ReforgeSkillDetailsTooltip {
     public static void captureTooltip(
             RenderTooltipEvent.Pre event
     ) {
-
         if (!Screen.hasAltDown()) {
             pendingTooltip = null;
+            if (!ReforgeOrbClientHandler.isSelectingGreaterResetSkill()) {
+                selectedTargetTooltip = null;
+            }
             return;
         }
 
         ItemStack stack = event.getItemStack();
-
         if (stack.isEmpty()
                 || !ReforgeTags.isReforgeable(stack)
                 || ReforgeData.getLevel(stack) <= 0) {
-
             pendingTooltip = null;
             return;
         }
 
         Font font = event.getFont();
-
         int tooltipWidth = event.getComponents()
                 .stream()
-                .mapToInt(component ->
-                        component.getWidth(font)
-                )
+                .mapToInt(component -> component.getWidth(font))
                 .max()
                 .orElse(100) + 8;
 
@@ -104,13 +118,19 @@ public class ReforgeSkillDetailsTooltip {
                 .mapToInt(ClientTooltipComponent::getHeight)
                 .sum() + 8;
 
-        pendingTooltip = new PendingTooltip(
+        PendingTooltip captured = new PendingTooltip(
                 stack.copy(),
                 event.getX(),
                 event.getY(),
                 tooltipWidth,
                 tooltipHeight
         );
+        pendingTooltip = captured;
+
+        if (ReforgeOrbClientHandler.isSelectingGreaterResetSkill()
+                && ReforgeOrbClientHandler.isSelectedResetTarget(stack)) {
+            selectedTargetTooltip = captured;
+        }
     }
 
     // ==================================
@@ -123,14 +143,42 @@ public class ReforgeSkillDetailsTooltip {
     ) {
 
         PendingTooltip pending = pendingTooltip;
-
         pendingTooltip = null;
 
-        if (pending == null || !Screen.hasAltDown()) {
+        if (!Screen.hasAltDown()) {
             return;
         }
 
-        if (Minecraft.getInstance().screen != event.getScreen()) {
+        boolean selectingSkill =
+                ReforgeOrbClientHandler.isSelectingGreaterResetSkill();
+
+        if (selectingSkill) {
+            ItemStack selectedTarget =
+                    ReforgeOrbClientHandler.getSelectedResetTargetStack();
+
+            if (selectedTarget.isEmpty()) {
+                selectedTargetTooltip = null;
+                resetSkillHitboxes.clear();
+                hitboxStack = ItemStack.EMPTY;
+                return;
+            }
+
+            if (pending != null
+                    && ItemStack.isSameItemSameTags(
+                    pending.stack(), selectedTarget
+            )) {
+                selectedTargetTooltip = pending;
+            }
+
+            pending = selectedTargetTooltip;
+        } else {
+            selectedTargetTooltip = null;
+            resetSkillHitboxes.clear();
+            hitboxStack = ItemStack.EMPTY;
+        }
+
+        if (pending == null
+                || Minecraft.getInstance().screen != event.getScreen()) {
             return;
         }
 
@@ -228,7 +276,9 @@ public class ReforgeSkillDetailsTooltip {
                 panelHeight,
                 potential,
                 potentialCapacity,
-                desiredHeight > panelHeight
+                desiredHeight > panelHeight,
+                stack,
+                selectingSkill
         );
 
         graphics.flush();
@@ -316,6 +366,17 @@ public class ReforgeSkillDetailsTooltip {
 
         addSpacer(rows);
 
+        if (ReforgeOrbClientHandler.isSelectingGreaterResetSkill()) {
+            addWrapped(
+                    rows,
+                    font,
+                    Component.literal("CLICK A SKILL TO REMOVE IT")
+                            .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD),
+                    contentWidth
+            );
+            addSpacer(rows);
+        }
+
         // ==================================
         // SELECTED SKILLS
         // ==================================
@@ -345,11 +406,12 @@ public class ReforgeSkillDetailsTooltip {
 
             name.append(rarity);
 
-            addWrapped(
+            addSkillName(
                     rows,
                     font,
                     name,
-                    contentWidth
+                    contentWidth,
+                    skill.storageIndex()
             );
 
             // ----------------------------------
@@ -416,6 +478,19 @@ public class ReforgeSkillDetailsTooltip {
         }
     }
 
+    private static void addSkillName(
+            List<PanelRow> output,
+            Font font,
+            Component component,
+            int width,
+            int skillIndex
+    ) {
+        List<FormattedCharSequence> lines = font.split(component, width);
+        for (FormattedCharSequence line : lines) {
+            output.add(new PanelRow(line, RowType.SKILL_NAME, skillIndex));
+        }
+    }
+
     private static void addSpacer(List<PanelRow> rows) {
 
         rows.add(
@@ -441,7 +516,7 @@ public class ReforgeSkillDetailsTooltip {
 
             switch (row.type()) {
 
-                case TEXT ->
+                case TEXT, SKILL_NAME ->
                         height += font.lineHeight + LINE_SPACING;
 
                 case SPACER ->
@@ -557,8 +632,17 @@ public class ReforgeSkillDetailsTooltip {
             int height,
             int potential,
             int potentialCapacity,
-            boolean clipped
+            boolean clipped,
+            ItemStack stack,
+            boolean clickableSkills
     ) {
+
+        int hoveredSkillIndex = clickableSkills
+                ? getHoveredSkillIndex(stack)
+                : -1;
+
+        resetSkillHitboxes = new ArrayList<>();
+        hitboxStack = clickableSkills ? stack.copy() : ItemStack.EMPTY;
 
         int right = x + width;
         int bottom = y + height;
@@ -664,6 +748,50 @@ public class ReforgeSkillDetailsTooltip {
                 break;
             }
 
+            if (row.type() == RowType.SKILL_NAME && clickableSkills) {
+                int hitboxTop = textY - 1;
+                int hitboxBottom = textY + font.lineHeight + 1;
+                int hitboxLeft = textX - 2;
+                int hitboxRight = right - PADDING + 2;
+
+                resetSkillHitboxes.add(
+                        new SkillHitbox(
+                                row.skillIndex(),
+                                hitboxLeft,
+                                hitboxTop,
+                                hitboxRight,
+                                hitboxBottom
+                        )
+                );
+
+                boolean hovered = row.skillIndex() == hoveredSkillIndex;
+
+                graphics.fill(
+                        hitboxLeft,
+                        hitboxTop,
+                        hitboxRight,
+                        hitboxBottom,
+                        hovered ? 0xDD7956B5 : 0x553F2858
+                );
+
+                if (hovered) {
+                    graphics.fill(
+                            hitboxLeft,
+                            hitboxTop,
+                            hitboxRight,
+                            hitboxTop + 1,
+                            0xFFFFC45C
+                    );
+                    graphics.fill(
+                            hitboxLeft,
+                            hitboxBottom - 1,
+                            hitboxRight,
+                            hitboxBottom,
+                            0xFFFFC45C
+                    );
+                }
+            }
+
             graphics.drawString(
                     font,
                     row.text(),
@@ -709,6 +837,60 @@ public class ReforgeSkillDetailsTooltip {
                 bottom,
                 0xFF49345F
         );
+    }
+
+    private static int getHoveredSkillIndex(ItemStack targetStack) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.getWindow() == null) {
+            return -1;
+        }
+
+        int screenWidth = minecraft.getWindow().getScreenWidth();
+        int screenHeight = minecraft.getWindow().getScreenHeight();
+        if (screenWidth <= 0 || screenHeight <= 0) {
+            return -1;
+        }
+
+        double mouseX = minecraft.mouseHandler.xpos()
+                * minecraft.getWindow().getGuiScaledWidth()
+                / (double) screenWidth;
+        double mouseY = minecraft.mouseHandler.ypos()
+                * minecraft.getWindow().getGuiScaledHeight()
+                / (double) screenHeight;
+
+        return getSkillIndexAtMouse(mouseX, mouseY, targetStack);
+    }
+
+    public static int getSkillIndexAtMouse(
+            double mouseX,
+            double mouseY,
+            ItemStack targetStack
+    ) {
+        if (!Screen.hasAltDown()
+                || !ReforgeOrbClientHandler.isSelectingGreaterResetSkill()
+                || targetStack == null
+                || targetStack.isEmpty()
+                || hitboxStack.isEmpty()
+                || !ItemStack.isSameItemSameTags(hitboxStack, targetStack)) {
+            return -1;
+        }
+
+        for (SkillHitbox hitbox : resetSkillHitboxes) {
+            if (mouseX >= hitbox.left()
+                    && mouseX <= hitbox.right()
+                    && mouseY >= hitbox.top()
+                    && mouseY <= hitbox.bottom()) {
+                return hitbox.skillIndex();
+            }
+        }
+
+        return -1;
+    }
+
+    public static void clearResetSkillSelectionData() {
+        selectedTargetTooltip = null;
+        hitboxStack = ItemStack.EMPTY;
+        resetSkillHitboxes.clear();
     }
 
     private ReforgeSkillDetailsTooltip() {

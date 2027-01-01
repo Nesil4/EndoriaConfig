@@ -57,6 +57,12 @@ public class ReforgeTags {
     public static final TagKey<Item> GREATER_UPGRADE_ORB =
             create("greater_upgrade_orb");
 
+    public static final TagKey<Item> REFORGE_RESET_ORB =
+            create("reforge_reset_orb");
+
+    public static final TagKey<Item> GREATER_REFORGE_RESET_ORB =
+            create("greater_reforge_reset_orb");
+
     // ==================================
     // TAG CREATION
     // ==================================

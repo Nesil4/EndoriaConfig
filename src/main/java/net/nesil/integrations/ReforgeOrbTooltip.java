@@ -77,6 +77,90 @@ public class ReforgeOrbTooltip {
         }
 
         // ==================================
+        // REFORGE RESET ORB
+        // ==================================
+
+        if (stack.is(ReforgeTags.REFORGE_RESET_ORB)) {
+
+            event.getToolTip().add(
+                    Component.literal("REFORGE CURRENCY")
+                            .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "Removes one random selected skill."
+                    ).withStyle(ChatFormatting.YELLOW)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "You can then choose a replacement skill."
+                    ).withStyle(ChatFormatting.GREEN)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "Potential Cost: "
+                                    + ReforgeConfig.getOrbPotentialCost("reforge_reset")
+                    ).withStyle(ChatFormatting.AQUA)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "Right-click to select, then left-click a Reforge item."
+                    ).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC)
+            );
+
+            return;
+        }
+
+        // ==================================
+        // GREATER REFORGE RESET ORB
+        // ==================================
+
+        if (stack.is(ReforgeTags.GREATER_REFORGE_RESET_ORB)) {
+
+            event.getToolTip().add(
+                    Component.literal("REFORGE CURRENCY")
+                            .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "Lets you choose which selected skill to remove."
+                    ).withStyle(ChatFormatting.LIGHT_PURPLE)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "The removed skill can be replaced with a new choice."
+                    ).withStyle(ChatFormatting.GREEN)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "Hold ALT and click a skill in the item details panel."
+                    ).withStyle(ChatFormatting.YELLOW)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "Potential Cost: "
+                                    + ReforgeConfig.getOrbPotentialCost("greater_reforge_reset")
+                    ).withStyle(ChatFormatting.AQUA)
+            );
+
+            event.getToolTip().add(
+                    Component.literal(
+                            "Right-click to select, then left-click a Reforge item."
+                    ).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC)
+            );
+
+            return;
+        }
+
+        // ==================================
         // GREATER UPGRADE ORB
         // ==================================
 
@@ -141,12 +225,11 @@ public class ReforgeOrbTooltip {
     }
 
     // ==================================
-    // PREVENT GOLDEN APPLE CONSUMPTION
+    // PREVENT CURRENCY CONSUMPTION
     // ==================================
 
-    // Currency Golden Apple nie może zostać zjedzone
-    // przez przypadkowe kliknięcie prawym przyciskiem
-    // poza ekranem ekwipunku.
+    // Currency items are activated through the inventory selection flow,
+    // not through vanilla right-click item use.
 
     @Mod.EventBusSubscriber(
             modid = "endoriaconfig",
@@ -159,9 +242,12 @@ public class ReforgeOrbTooltip {
                 PlayerInteractEvent.RightClickItem event
         ) {
 
-            if (event.getItemStack().is(
-                    ReforgeTags.GREATER_UPGRADE_ORB
-            )) {
+            ItemStack stack = event.getItemStack();
+
+            if (stack.is(ReforgeTags.REFORGE_GUARANTEE_ORB)
+                    || stack.is(ReforgeTags.GREATER_UPGRADE_ORB)
+                    || stack.is(ReforgeTags.REFORGE_RESET_ORB)
+                    || stack.is(ReforgeTags.GREATER_REFORGE_RESET_ORB)) {
 
                 event.setCancellationResult(
                         InteractionResult.FAIL

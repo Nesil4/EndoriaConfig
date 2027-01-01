@@ -2,9 +2,7 @@ package net.nesil.endoriaconfig;
 
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.fml.ModList;
-import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.config.ModConfig;
 import net.nesil.integrations.CuriosReforgeIntegration;
 import net.nesil.integrations.ReforgeConfig;
 import net.nesil.integrations.ReforgeNetwork;
